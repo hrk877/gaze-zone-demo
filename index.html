@@ -142,6 +142,10 @@
     text-align:center;padding:20px;line-height:1.7}
   .cam-empty[hidden]{display:none}
   .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+  .feature-debug{margin:7px 0 0;color:var(--muted);font:11px/1.45 "IBM Plex Mono",monospace}
+  .gain-control{margin-top:12px;font-size:13px;color:var(--muted)}
+  .gain-control label{display:flex;justify-content:space-between;gap:8px;color:var(--ink);font-weight:600}
+  .gain-control input{width:100%;accent-color:var(--accent);margin:8px 0 0}
   .chip{font-size:12.5px;font-weight:600;border:1px solid var(--line);border-radius:999px;padding:4px 11px;color:var(--muted)}
   .chip b{color:var(--ink)}
   .chip.ok b{color:var(--ok)} .chip.warn b{color:var(--warn)} .chip.bad b{color:var(--bad)}
@@ -272,6 +276,7 @@
           <span class="chip" id="chipDist">距離 <b>—</b></span>
           <span class="chip" id="chipFront">向き <b>—</b></span>
         </div>
+        <p class="feature-debug" id="featureDebug">fx — · fy — · headX — · headY —</p>
         <div class="btn-row" style="margin-top:12px">
           <button class="primary" id="btnCamera">カメラを開始</button>
           <button id="btnDemo">自動デモ</button>
@@ -290,6 +295,8 @@
           <button class="dark" id="btnCalibrate" disabled>5点校正する</button>
           <button id="btnTest" disabled>精度テスト（9回）</button>
         </div>
+        <div class="gain-control"><label for="irisGain">虹彩の感度 <span id="irisGainValue">1.6×</span></label>
+          <input id="irisGain" type="range" min="0.8" max="3.2" step="0.1" value="1.6" aria-label="虹彩の感度"></div>
         <p class="msg" id="modeMsg">まず校正ありで精度の上限を測り、次に校正なしと比べられます。</p>
       </section>
 
@@ -357,6 +364,7 @@ var S={
   dwell:{A:0,B:0,C:0}, sequence:[], transitions:0,
   calibrating:null, testing:null,
   scores:{cal:null,raw:null},
+  irisGain:1.6,
   stream:null, faceMesh:null, meshBusy:false, meshLoading:false,
   demoAnim:null, lastTick:performance.now()
 };
@@ -615,17 +623,18 @@ function extractFeature(lm){
   };
 }
 function predict(f){
+  var gain=S.irisGain;
   if(S.mode==="cal"&&S.model){
     var m=S.model;
     return {
-      x:m.wx[0]+m.wx[1]*(f.fx-0.5)+m.wx[2]*f.headX,
-      y:m.wy[0]+m.wy[1]*f.fy+m.wy[2]*(f.headY-0.6)
+      x:m.wx[0]+m.wx[1]*gain*(f.fx-0.5)+m.wx[2]*f.headX,
+      y:m.wy[0]+m.wy[1]*gain*f.fy+m.wy[2]*(f.headY-0.6)
     };
   }
   /* calibration-free heuristic: iris offset + head turn, mirrored camera */
   return {
-    x:0.5-(f.fx-0.5)*2.4-f.headX*0.9,
-    y:0.5+f.fy*2.2+(f.headY-0.6)*0.8
+    x:0.5-(f.fx-0.5)*3.8-f.headX*0.25,
+    y:0.5+f.fy*3.6+(f.headY-0.6)*0.22
   };
 }
 function onResults(res){
@@ -641,6 +650,7 @@ function onResults(res){
   }
   var f=extractFeature(lm);
   S.feature=f;S.featureAt=performance.now();S.faceOk=true;S.faceW=f.faceW;S.headX=f.headX;
+  $("featureDebug").textContent="fx "+f.fx.toFixed(3)+" · fy "+f.fy.toFixed(3)+" · headX "+f.headX.toFixed(3)+" · headY "+f.headY.toFixed(3);
   /* iris dots on preview */
   octx.fillStyle="#f2c230";octx.strokeStyle="rgba(0,0,0,.55)";octx.lineWidth=2;
   f.iris.forEach(function(p){
@@ -675,6 +685,10 @@ function setMode(m){
 }
 $("modeCal").addEventListener("click",function(){setMode("cal")});
 $("modeRaw").addEventListener("click",function(){setMode("raw")});
+$("irisGain").addEventListener("input",function(){
+  S.irisGain=Number(this.value);
+  $("irisGainValue").textContent=S.irisGain.toFixed(1)+"×";
+});
 
 /* ---------- 5-point calibration ---------- */
 var CAL_POINTS=[
@@ -688,7 +702,7 @@ $("btnCalibrate").addEventListener("click",function(){
   if(S.calibrating){cancelCalibration("校正を中止しました。");return}
   if(!S.stream)return;
   if(S.testing)cancelTest();
-  S.calibrating={idx:0,phase:"settle",phaseAt:performance.now(),samples:[],points:[]};
+  S.calibrating={idx:0,phase:"settle",phaseAt:performance.now(),samples:[],points:[],rejected:0,headBase:null};
   $("calOverlay").hidden=false;
   $("btnCalibrate").textContent="校正を中止";
   showCalPoint();
@@ -698,8 +712,8 @@ function showCalPoint(){
   var dot=$("calDot");
   dot.style.left=(p.x*100)+"%";dot.style.top=(p.y*100)+"%";
   dot.classList.remove("collecting");
-  $("calMsg").textContent="校正 "+(c.idx+1)+" / 5 — "+p.label+"の黄色い点を見てください";
-  c.phase="settle";c.phaseAt=performance.now();c.samples=[];c.lastSampleAt=0;
+  $("calMsg").textContent="校正 "+(c.idx+1)+" / 5 — "+p.label+"の黄色い点を見てください（頭は動かさず、目だけ動かす）";
+  c.phase="settle";c.phaseAt=performance.now();c.samples=[];c.lastSampleAt=0;c.headBase=null;c.rejected=0;
 }
 function calTick(now){
   var c=S.calibrating;if(!c)return;
@@ -709,14 +723,16 @@ function calTick(now){
       if(!fresh){c.phaseAt=now-400;
         $("calMsg").textContent="顔が見えません。カメラに顔を向けてください";return}
       c.phase="collect";c.phaseAt=now;
+      c.headBase={x:S.feature.headX,y:S.feature.headY};
       $("calDot").classList.add("collecting");
-      $("calMsg").textContent="校正 "+(c.idx+1)+" / 5 — そのまま見続けてください";
+      $("calMsg").textContent="校正 "+(c.idx+1)+" / 5 — 頭は動かさず、目だけで点を見続けてください";
     }
     return;
   }
   if(fresh&&now-c.lastSampleAt>=45){
     c.lastSampleAt=now;
-    c.samples.push({fx:S.feature.fx,fy:S.feature.fy,headX:S.feature.headX,headY:S.feature.headY});
+    if(c.headBase&&Math.abs(S.feature.headX-c.headBase.x)>0.10){c.rejected++;$("calMsg").textContent="頭が動いたため除外中です。頭は固定して目だけ動かしてください（除外 "+c.rejected+"）"}
+    else c.samples.push({fx:S.feature.fx,fy:S.feature.fy,headX:S.feature.headX,headY:S.feature.headY});
   }
   if(now-c.phaseAt>=1400){
     if(c.samples.length<8){
@@ -765,13 +781,16 @@ function finishCalibration(){
   var pts=S.calibrating.points;
   var Xx=pts.map(function(f){return [1,f.fx-0.5,f.headX]});
   var Xy=pts.map(function(f){return [1,f.fy,f.headY-0.6]});
-  var wx=ridge(Xx,CAL_POINTS.map(function(p){return p.x}),0.002);
-  var wy=ridge(Xy,CAL_POINTS.map(function(p){return p.y}),0.002);
+  var wx=ridge(Xx,CAL_POINTS.map(function(p){return p.x}),0.0005);
+  var wy=ridge(Xy,CAL_POINTS.map(function(p){return p.y}),0.0005);
+  /* Iris is the primary signal. Keep head compensation small and prevent a weak iris fit. */
+  wx[1]=-Math.max(0.8,Math.abs(wx[1]));wx[2]=Math.max(-0.18,Math.min(0.18,wx[2]));
+  wy[1]=Math.max(0.8,Math.abs(wy[1]));wy[2]=Math.max(-0.18,Math.min(0.18,wy[2]));
   S.model={wx:wx,wy:wy};S.calibrated=true;
   var err=0;
   pts.forEach(function(f,i){
-    var px=wx[0]+wx[1]*(f.fx-0.5)+wx[2]*f.headX;
-    var py=wy[0]+wy[1]*f.fy+wy[2]*(f.headY-0.6);
+    var px=wx[0]+wx[1]*S.irisGain*(f.fx-0.5)+wx[2]*f.headX;
+    var py=wy[0]+wy[1]*S.irisGain*f.fy+wy[2]*(f.headY-0.6);
     err+=Math.hypot(px-CAL_POINTS[i].x,py-CAL_POINTS[i].y);
   });
   err=err/pts.length*100;
