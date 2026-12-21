@@ -1,0 +1,872 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="light dark" />
+<link rel="icon" href="data:," />
+<title>視線ゾーン判定デモ</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans+JP:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#eceee9; --surface:#fbfbf8; --surface2:#f1f2ec; --ink:#171a17; --muted:#5c635c;
+    --line:#d8dbd0; --accent:#e9b10c; --accent-ink:#241c00;
+    --za:#d94f26; --zb:#0d7a72; --zc:#2f54c9;
+    --wall1:#f4f1e4; --wall2:#e7e2cf; --shelf:#8a6b45; --shelf-edge:#6e5433;
+    --shadow:0 10px 28px rgba(30,32,20,.14);
+    --ok:#1c7a3d; --warn:#b25b00; --bad:#c22e2e;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --bg:#141613; --surface:#1e211d; --surface2:#262a24; --ink:#eef0e8; --muted:#a7ada0;
+      --line:#363b33; --accent:#f2c230; --accent-ink:#241c00;
+      --za:#ff7a4d; --zb:#2ec4b6; --zc:#7d9bff;
+      --wall1:#2b2a22; --wall2:#211f18; --shelf:#7a5f3d; --shelf-edge:#5d4729;
+      --shadow:0 10px 28px rgba(0,0,0,.45);
+      --ok:#4cc36e; --warn:#f0a04b; --bad:#ff7a6e;
+    }
+  }
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%;overflow-x:clip}
+  body{overflow-x:clip}
+  body{
+    margin:0; background:var(--bg); color:var(--ink);
+    font-family:"IBM Plex Sans JP","Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif;
+    padding-bottom:max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px));
+    line-height:1.55;
+  }
+  .mono{font-family:"IBM Plex Mono",ui-monospace,monospace}
+  .wrap{max-width:1180px;margin:0 auto;padding:20px 18px 40px}
+  header.top{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 22px;margin-bottom:14px}
+  h1{font-size:clamp(24px,4vw,36px);margin:0;letter-spacing:.01em;line-height:1.2}
+  .lede{margin:4px 0 0;color:var(--muted);font-size:14.5px;max-width:640px}
+  .status-pill{margin-left:auto;display:inline-flex;align-items:center;gap:8px;background:var(--surface);
+    border:1px solid var(--line);border-radius:999px;padding:7px 14px;font-size:13px;font-weight:600}
+  .status-pill .dot{width:9px;height:9px;border-radius:50%;background:var(--muted);flex:none}
+  .status-pill.live .dot{background:var(--ok)}
+  .status-pill.demo .dot{background:var(--accent)}
+
+  .steps{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px;padding:0;list-style:none}
+  .steps li{display:flex;align-items:center;gap:8px;background:var(--surface);border:1px solid var(--line);
+    border-radius:999px;padding:6px 14px 6px 8px;font-size:13.5px;font-weight:600;color:var(--muted)}
+  .steps .n{width:24px;height:24px;border-radius:50%;background:var(--surface2);border:1px solid var(--line);
+    display:grid;place-items:center;font-size:12.5px;color:var(--muted)}
+  .steps li.active{color:var(--ink);border-color:var(--accent)}
+  .steps li.active .n{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+  .steps li.done{color:var(--ink)}
+  .steps li.done .n{background:var(--ok);color:#fff;border-color:var(--ok)}
+
+  .layout{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(300px,1fr);gap:16px;align-items:start}
+  .layout>*{min-width:0}
+  @media (max-width:900px){.layout{grid-template-columns:minmax(0,1fr)}}
+
+  /* ---- shelf stage ---- */
+  .stage{position:relative;width:100%;max-width:100%;border-radius:20px;overflow:hidden;border:1px solid var(--line);
+    background:linear-gradient(180deg,var(--wall1),var(--wall2));box-shadow:var(--shadow);
+    aspect-ratio:16/10.5;min-height:340px;touch-action:manipulation}
+  @media (max-width:600px){.stage{aspect-ratio:4/3.4;min-height:320px}.product .target-badge{font-size:11px;padding:3px 8px}.stage-hint{font-size:12px;top:54px}.test-banner{font-size:13px}}
+  .stage .shelf-board{position:absolute;left:4%;right:4%;bottom:calc(19% - 14px);height:14px;border-radius:3px;
+    background:linear-gradient(180deg,var(--shelf),var(--shelf-edge));
+    box-shadow:0 14px 18px rgba(0,0,0,.22)}
+  .products{position:absolute;left:0;right:0;top:0;bottom:19%;display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+  .product{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;
+    padding:0 6px 2px;transition:transform .18s ease;min-width:0}
+  .product .pkg{width:min(78%,152px);aspect-ratio:3/3.6;display:flex;flex-direction:column;align-items:center;
+    justify-content:center;gap:2px;border-radius:14px 14px 10px 10px;color:#fff;text-align:center;
+    box-shadow:0 8px 16px rgba(0,0,0,.20), inset 0 -14px 0 rgba(0,0,0,.14);padding:10px 6px;position:relative}
+  .product[data-zone="A"] .pkg{background:linear-gradient(160deg,#e86a3a,#c7431d)}
+  .product[data-zone="B"] .pkg{background:linear-gradient(160deg,#149a8d,#0a655c)}
+  .product[data-zone="C"] .pkg{background:linear-gradient(160deg,#4a6fe0,#2a47ad)}
+  .product .pkg svg{width:52%;height:auto;max-height:46%}
+  .product .pkg .pname{font-weight:700;font-size:clamp(11.5px,2vw,19px);line-height:1.25;white-space:nowrap}
+  .product .pkg .psub{font-size:clamp(9.5px,1.4vw,12.5px);opacity:.88;white-space:nowrap}
+  .product .zlabel{position:absolute;top:14px;left:50%;transform:translateX(-50%);
+    font-family:"IBM Plex Mono",monospace;font-weight:600;font-size:15px;
+    background:var(--surface);border:1.5px solid var(--line);border-radius:999px;padding:2px 14px;color:var(--muted)}
+  .product[data-zone="A"].looking .zlabel{border-color:var(--za);color:var(--za)}
+  .product[data-zone="B"].looking .zlabel{border-color:var(--zb);color:var(--zb)}
+  .product[data-zone="C"].looking .zlabel{border-color:var(--zc);color:var(--zc)}
+  .product.looking{transform:translateY(-7px)}
+  .product.looking .pkg{box-shadow:0 16px 26px rgba(0,0,0,.26), inset 0 -14px 0 rgba(0,0,0,.14), 0 0 0 3.5px currentColor}
+  .product[data-zone="A"].looking{color:var(--za)}
+  .product[data-zone="B"].looking{color:var(--zb)}
+  .product[data-zone="C"].looking{color:var(--zc)}
+  .product .target-badge{position:absolute;top:52px;left:50%;transform:translateX(-50%);white-space:nowrap;
+    background:var(--ink);color:var(--bg);font-size:12.5px;font-weight:700;border-radius:999px;padding:4px 12px;
+    opacity:0;visibility:hidden;pointer-events:none;transition:opacity .15s;max-width:98%}
+  .product.target .target-badge{opacity:1;visibility:visible}
+  .product.target .pkg{outline:3px dashed var(--ink);outline-offset:5px}
+  .zone-lines{position:absolute;inset:0;pointer-events:none}
+  .zone-lines i{position:absolute;top:0;bottom:0;width:0;border-left:1.5px dashed rgba(90,90,80,.35)}
+  .zone-lines i:nth-child(1){left:33.333%}
+  .zone-lines i:nth-child(2){left:66.666%}
+  .gaze-dot{position:absolute;left:0;top:0;width:30px;height:30px;margin:-15px 0 0 -15px;border-radius:50%;
+    border:3px solid var(--ink);background:rgba(255,255,255,.25);pointer-events:none;opacity:0;
+    transition:opacity .2s;z-index:5}
+  .gaze-dot::after{content:"";position:absolute;left:50%;top:50%;width:7px;height:7px;margin:-3.5px;
+    border-radius:50%;background:var(--ink)}
+  .gaze-dot.show{opacity:1}
+  .gaze-dot.stale{opacity:.3}
+  .stage-hint{position:absolute;left:50%;top:58px;transform:translateX(-50%);width:max-content;max-width:92%;text-align:center;
+    background:rgba(20,22,18,.78);color:#f2f2ea;font-size:13px;font-weight:600;border-radius:999px;padding:6px 16px;z-index:6;margin:0}
+  .stage-hint[hidden]{display:none}
+  .test-banner{position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:7;width:max-content;max-width:94%;text-align:center;
+    background:var(--ink);color:var(--bg);font-weight:700;font-size:15px;border-radius:999px;padding:8px 20px}
+  .test-banner[hidden]{display:none}
+
+  .cal-overlay{position:absolute;inset:0;z-index:8;background:rgba(18,20,16,.55);backdrop-filter:blur(1.5px)}
+  .cal-overlay[hidden]{display:none}
+  .cal-msg{position:absolute;top:16px;left:50%;transform:translateX(-50%);width:max-content;max-width:94%;text-align:center;
+    background:var(--surface);color:var(--ink);border-radius:999px;padding:8px 20px;font-weight:700;font-size:15px;
+    box-shadow:var(--shadow)}
+  .cal-dot{position:absolute;width:34px;height:34px;margin:-17px 0 0 -17px;border-radius:50%;
+    background:var(--accent);border:3px solid #fff;box-shadow:0 0 0 3px rgba(0,0,0,.35)}
+  .cal-dot::after{content:"";position:absolute;left:50%;top:50%;width:8px;height:8px;margin:-4px;border-radius:50%;background:#241c00}
+  .cal-dot.collecting{animation:pulse .7s ease-in-out infinite alternate}
+  @keyframes pulse{from{transform:scale(1)}to{transform:scale(1.35)}}
+  @media (prefers-reduced-motion:reduce){.cal-dot.collecting{animation:none}.product{transition:none}}
+
+  /* ---- side panels ---- */
+  .side{display:flex;flex-direction:column;gap:16px}
+  .panel{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:16px}
+  .panel h2{font-size:15px;margin:0 0 10px;letter-spacing:.02em}
+  .panel .sub{color:var(--muted);font-size:13px;margin:-4px 0 12px}
+  .cam-box{position:relative;border-radius:14px;overflow:hidden;background:#101210;aspect-ratio:16/10}
+  .cam-box video{width:100%;height:100%;object-fit:cover;transform:scaleX(-1);display:block}
+  .cam-box canvas{position:absolute;inset:0;width:100%;height:100%;transform:scaleX(-1)}
+  .cam-guide{position:absolute;left:50%;top:50%;width:44%;height:78%;transform:translate(-50%,-50%);
+    border:2px dashed rgba(255,255,255,.45);border-radius:50%;pointer-events:none}
+  .cam-empty{position:absolute;inset:0;display:grid;place-items:center;color:#cfd4c8;font-size:13.5px;
+    text-align:center;padding:20px;line-height:1.7}
+  .cam-empty[hidden]{display:none}
+  .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+  .chip{font-size:12.5px;font-weight:600;border:1px solid var(--line);border-radius:999px;padding:4px 11px;color:var(--muted)}
+  .chip b{color:var(--ink)}
+  .chip.ok b{color:var(--ok)} .chip.warn b{color:var(--warn)} .chip.bad b{color:var(--bad)}
+
+  button{font:inherit;cursor:pointer;min-height:44px;border-radius:12px;border:1px solid var(--line);
+    background:var(--surface2);color:var(--ink);font-weight:700;font-size:14.5px;padding:9px 16px}
+  button:hover:not(:disabled){border-color:var(--muted)}
+  button:disabled{opacity:.42;cursor:not-allowed}
+  button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+  button.dark{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+  .btn-row{display:flex;flex-wrap:wrap;gap:8px}
+  .btn-row button{flex:1 1 auto}
+  .seg{display:grid;grid-template-columns:1fr 1fr;background:var(--surface2);border:1px solid var(--line);
+    border-radius:12px;padding:4px;gap:4px;margin-bottom:12px}
+  .seg button{border:none;background:transparent;min-height:40px;border-radius:9px;color:var(--muted);font-size:14px}
+  .seg button[aria-pressed="true"]{background:var(--surface);color:var(--ink);box-shadow:0 2px 8px rgba(0,0,0,.12)}
+  .msg{font-size:13.5px;margin:10px 0 0;color:var(--muted)}
+  .msg.err{color:var(--bad);font-weight:600}
+  .msg.good{color:var(--ok);font-weight:600}
+
+  .now-zone{display:flex;align-items:baseline;gap:14px;margin-bottom:12px}
+  .now-zone .big{font-family:"IBM Plex Mono",monospace;font-size:52px;font-weight:600;line-height:1;min-width:44px}
+  .now-zone .lbl{color:var(--muted);font-size:13px}
+  .now-zone .lbl b{display:block;color:var(--ink);font-size:16px}
+  .dwell{display:flex;flex-direction:column;gap:9px}
+  .dwell-row{display:grid;grid-template-columns:22px 1fr 86px;align-items:center;gap:10px;font-size:13.5px}
+  .dwell-row .z{font-family:"IBM Plex Mono",monospace;font-weight:600;font-size:16px}
+  .bar{height:12px;border-radius:6px;background:var(--surface2);overflow:hidden}
+  .bar i{display:block;height:100%;width:0;border-radius:6px;transition:width .25s ease}
+  .dwell-row[data-zone="A"] .bar i{background:var(--za)} .dwell-row[data-zone="A"] .z{color:var(--za)}
+  .dwell-row[data-zone="B"] .bar i{background:var(--zb)} .dwell-row[data-zone="B"] .z{color:var(--zb)}
+  .dwell-row[data-zone="C"] .bar i{background:var(--zc)} .dwell-row[data-zone="C"] .z{color:var(--zc)}
+  .dwell-row .val{text-align:right;color:var(--muted);font-family:"IBM Plex Mono",monospace;font-size:12.5px}
+  .seq{margin-top:14px;font-size:13px;color:var(--muted)}
+  .seq .chips{margin-top:6px}
+  .seq .chip{font-family:"IBM Plex Mono",monospace;font-weight:600;color:var(--ink)}
+  .seq .arrow{color:var(--muted);align-self:center;font-size:12px}
+
+  .score{display:flex;align-items:baseline;gap:12px}
+  .score .num{font-family:"IBM Plex Mono",monospace;font-size:44px;font-weight:600;line-height:1}
+  .trials{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+  .trial{width:38px;height:38px;border-radius:10px;display:grid;place-items:center;font-family:"IBM Plex Mono",monospace;
+    font-weight:600;font-size:15px;border:1.5px solid var(--line);color:var(--muted);position:relative}
+  .trial small{position:absolute;bottom:1px;right:4px;font-size:9px}
+  .trial.hit{border-color:var(--ok);color:var(--ok)}
+  .trial.miss{border-color:var(--bad);color:var(--bad)}
+  .compare{width:100%;border-collapse:collapse;margin-top:14px;font-size:13.5px}
+  .compare th,.compare td{padding:7px 4px;border-top:1px solid var(--line);text-align:left}
+  .compare td:last-child,.compare th:last-child{text-align:right;font-family:"IBM Plex Mono",monospace;font-weight:600}
+  .compare th{color:var(--muted);font-weight:600;border-top:none}
+
+  .notes{margin-top:18px;background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:16px 20px}
+  .notes h2{font-size:15px;margin:0 0 8px}
+  .notes ul{margin:0;padding-left:20px;color:var(--muted);font-size:13.5px}
+  .notes li{margin:4px 0}
+  .notes b{color:var(--ink)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <h1>視線ゾーン判定デモ</h1>
+      <p class="lede">Webカメラで顔と虹彩の位置を読み、棚の商品 <b>A・B・C</b> のどれを見ているかを判定します。映像はこの端末の中だけで処理し、保存も送信もされません。</p>
+    </div>
+    <span class="status-pill" id="statusPill"><span class="dot"></span><span id="statusText">カメラ停止中</span></span>
+  </header>
+
+  <ol class="steps" id="steps">
+    <li data-step="1" class="active"><span class="n">1</span>カメラ開始</li>
+    <li data-step="2"><span class="n">2</span>5点校正</li>
+    <li data-step="3"><span class="n">3</span>判定と精度テスト</li>
+  </ol>
+
+  <div class="layout">
+    <section class="stage" id="stage" aria-label="商品棚">
+      <div class="zone-lines"><i></i><i></i></div>
+      <div class="shelf-board"></div>
+      <div class="products">
+        <div class="product" data-zone="A">
+          <span class="zlabel">A</span>
+          <span class="target-badge">これを見てください</span>
+          <div class="pkg">
+            <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M14 12c2 22 14 36 36 40-4 4-10 5-16 3C18 50 8 34 10 16c.3-3 2-5 4-4z" fill="#ffd94d"/><path d="M14 12c2 22 14 36 36 40" fill="none" stroke="#e9b10c" stroke-width="3" stroke-linecap="round"/><path d="M12 10l4-5 4 4-3 5z" fill="#7a5a21"/></svg>
+            <span class="pname">バナナチップス</span>
+            <span class="psub">袋入り・サクサク</span>
+          </div>
+        </div>
+        <div class="product" data-zone="B">
+          <span class="zlabel">B</span>
+          <span class="target-badge">これを見てください</span>
+          <div class="pkg">
+            <svg viewBox="0 0 64 64" aria-hidden="true"><rect x="24" y="6" width="16" height="8" rx="2" fill="#ffd94d"/><path d="M26 14h12l3 8v32a6 6 0 0 1-6 6h-6a6 6 0 0 1-6-6V22z" fill="#fff3cf"/><path d="M23 34h18v20a6 6 0 0 1-6 6h-6a6 6 0 0 1-6-6z" fill="#ffd94d"/><path d="M27 40c1 6 4 9 10 10-6 2-11-2-12-8 0-2 1-3 2-2z" fill="#0a655c"/></svg>
+            <span class="pname">バナナジュース</span>
+            <span class="psub">ボトル・濃厚</span>
+          </div>
+        </div>
+        <div class="product" data-zone="C">
+          <span class="zlabel">C</span>
+          <span class="target-badge">これを見てください</span>
+          <div class="pkg">
+            <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M8 44 L56 26 L56 48 L8 56z" fill="#fff3cf"/><path d="M8 44 L56 26 L52 20 L12 36z" fill="#ffd94d"/><path d="M8 50 L56 40 L56 48 L8 56z" fill="#e9b10c"/><circle cx="34" cy="28" r="6" fill="#fff"/><path d="M30 26c1 4 3 6 7 6-4 2-8-1-8-5 0-1 0-1 1-1z" fill="#2a47ad"/></svg>
+            <span class="pname">バナナケーキ</span>
+            <span class="psub">箱入り・しっとり</span>
+          </div>
+        </div>
+      </div>
+      <div class="gaze-dot" id="gazeDot"></div>
+      <div class="test-banner" id="testBanner" hidden></div>
+      <p class="stage-hint" id="stageHint">カメラを開始すると、視線の位置が丸で表示されます</p>
+      <div class="cal-overlay" id="calOverlay" hidden>
+        <p class="cal-msg" id="calMsg">黄色い点をじっと見てください</p>
+        <div class="cal-dot" id="calDot"></div>
+      </div>
+    </section>
+
+    <div class="side">
+      <section class="panel">
+        <h2>カメラ</h2>
+        <div class="cam-box">
+          <video id="video" playsinline muted></video>
+          <canvas id="overlay"></canvas>
+          <div class="cam-guide" id="camGuide" hidden></div>
+          <p class="cam-empty" id="camEmpty">画面から50〜70cm離れて、<br>顔が正面を向く位置に座ってください</p>
+        </div>
+        <div class="chips">
+          <span class="chip" id="chipFace">顔 <b>—</b></span>
+          <span class="chip" id="chipDist">距離 <b>—</b></span>
+          <span class="chip" id="chipFront">向き <b>—</b></span>
+        </div>
+        <div class="btn-row" style="margin-top:12px">
+          <button class="primary" id="btnCamera">カメラを開始</button>
+          <button id="btnDemo">自動デモ</button>
+          <button id="btnMouse" aria-pressed="false">マウスで試す</button>
+        </div>
+        <p class="msg" id="camMsg">Mac / PC のブラウザ推奨です。カメラの許可を求められたら許可してください。</p>
+      </section>
+
+      <section class="panel">
+        <h2>判定モード</h2>
+        <div class="seg" role="group" aria-label="判定モード">
+          <button id="modeCal" aria-pressed="true">校正あり</button>
+          <button id="modeRaw" aria-pressed="false">校正なし（推定）</button>
+        </div>
+        <div class="btn-row">
+          <button class="dark" id="btnCalibrate" disabled>5点校正する</button>
+          <button id="btnTest" disabled>精度テスト（9回）</button>
+        </div>
+        <p class="msg" id="modeMsg">まず校正ありで精度の上限を測り、次に校正なしと比べられます。</p>
+      </section>
+
+      <section class="panel">
+        <h2>いま見ているゾーン</h2>
+        <div class="now-zone">
+          <span class="big" id="nowZone">—</span>
+          <span class="lbl"><b id="nowName">判定待ち</b><span id="nowSub">カメラ開始後に表示されます</span></span>
+        </div>
+        <div class="dwell" id="dwell">
+          <div class="dwell-row" data-zone="A"><span class="z">A</span><span class="bar"><i></i></span><span class="val">0.0秒 · 0%</span></div>
+          <div class="dwell-row" data-zone="B"><span class="z">B</span><span class="bar"><i></i></span><span class="val">0.0秒 · 0%</span></div>
+          <div class="dwell-row" data-zone="C"><span class="z">C</span><span class="bar"><i></i></span><span class="val">0.0秒 · 0%</span></div>
+        </div>
+        <div class="seq">視線の順序（迷いの流れ）
+          <div class="chips" id="seqChips"><span class="chip">まだ記録がありません</span></div>
+        </div>
+        <div class="btn-row" style="margin-top:12px">
+          <button id="btnReset">滞留と順序をリセット</button>
+        </div>
+      </section>
+
+      <section class="panel" id="scorePanel" hidden>
+        <h2>精度テストの結果</h2>
+        <div class="score"><span class="num" id="scoreNum">—</span><span class="msg" style="margin:0" id="scoreSub"></span></div>
+        <div class="trials" id="trials"></div>
+        <p class="msg">大きな文字が指示した商品、右下が判定されたゾーンです。</p>
+        <table class="compare">
+          <tr><th>モード</th><th>正解率</th></tr>
+          <tr><td>校正あり</td><td id="cmpCal">未測定</td></tr>
+          <tr><td>校正なし（推定）</td><td id="cmpRaw">未測定</td></tr>
+        </table>
+      </section>
+    </div>
+  </div>
+
+  <section class="notes">
+    <h2>うまく判定させるコツ</h2>
+    <ul>
+      <li><b>距離は50〜70cm。</b>顔が小さすぎると虹彩の動きが読めず、近すぎると視線の振れ幅が大きくなります。</li>
+      <li><b>頭はなるべく固定し、目だけを動かす。</b>この試作は虹彩の位置と顔の向きから推定しています。</li>
+      <li><b>顔に光を当てる。</b>逆光や暗い部屋では虹彩が検出できません。眼鏡の反射も誤差になります。</li>
+      <li><b>校正は座る位置を決めてから。</b>校正後に椅子を動かすと、ずれた分だけ判定もずれます。</li>
+      <li>精度テストは、指示された商品を2秒ほど見続ける形です。校正あり／なしの両方で測ると、校正の効果が数字で比べられます。</li>
+    </ul>
+  </section>
+</div>
+<script>
+(function(){
+"use strict";
+var $=function(id){return document.getElementById(id)};
+var stage=$("stage"), gazeDot=$("gazeDot"), stageHint=$("stageHint");
+var video=$("video"), overlay=$("overlay"), octx=overlay.getContext("2d");
+var ZONES=["A","B","C"];
+var NAMES={A:"バナナチップス",B:"バナナジュース",C:"バナナケーキ"};
+var ZCOLOR={A:"var(--za)",B:"var(--zb)",C:"var(--zc)"};
+
+var S={
+  source:null,            // 'camera' | 'demo' | 'mouse'
+  mode:"cal",             // 'cal' | 'raw'
+  calibrated:false, model:null,
+  feature:null, featureAt:0, faceOk:false, faceW:0, headX:0,
+  point:null, pointAt:0,  // smoothed gaze point in stage coords 0..1
+  committed:null, candidate:null, candidateSince:0,
+  dwell:{A:0,B:0,C:0}, sequence:[], transitions:0,
+  calibrating:null, testing:null,
+  scores:{cal:null,raw:null},
+  stream:null, faceMesh:null, meshBusy:false, meshLoading:false,
+  demoAnim:null, lastTick:performance.now()
+};
+
+function setStatus(text,kind){
+  $("statusText").textContent=text;
+  var p=$("statusPill"); p.className="status-pill"+(kind?" "+kind:"");
+}
+function setStep(n){
+  var lis=document.querySelectorAll("#steps li");
+  lis.forEach(function(li){
+    var k=+li.getAttribute("data-step");
+    li.className = k<n ? "done" : (k===n ? "active" : "");
+    li.querySelector(".n").textContent = k<n ? "✓" : String(k);
+  });
+}
+function msg(id,text,kind){var el=$(id);el.textContent=text;el.className="msg"+(kind?" "+kind:"")}
+
+/* ---------- gaze point pipeline (shared by camera / demo / mouse) ---------- */
+function zoneOf(p){
+  if(!p) return null;
+  if(p.x<-0.15||p.x>1.15||p.y<-0.4||p.y>1.4) return null;
+  return p.x<1/3?"A":(p.x<2/3?"B":"C");
+}
+function feedPoint(x,y,raw){
+  var now=performance.now();
+  if(raw && S.point && now-S.pointAt<400){
+    var dx=x-S.point.x, dy=y-S.point.y;
+    if(Math.abs(dx)<0.55 && Math.abs(dy)<0.55){
+      x=S.point.x+dx*0.42; y=S.point.y+dy*0.42;
+    }
+  }
+  S.point={x:x,y:y}; S.pointAt=now;
+  var cx=Math.max(-0.04,Math.min(1.04,x)), cy=Math.max(-0.04,Math.min(1.04,y));
+  gazeDot.style.left=(cx*100)+"%"; gazeDot.style.top=(cy*100)+"%";
+  gazeDot.classList.add("show"); gazeDot.classList.remove("stale");
+  stageHint.hidden=true;
+}
+function clearPoint(){
+  S.point=null; gazeDot.classList.remove("show");
+  if(!S.source) stageHint.hidden=false;
+}
+
+/* tick: zone commit, dwell, calibration/test timers */
+setInterval(function(){
+  var now=performance.now(), dt=Math.min(0.25,(now-S.lastTick)/1000); S.lastTick=now;
+  var fresh=S.point && now-S.pointAt<450;
+  if(S.point && !fresh) gazeDot.classList.add("stale");
+  var z=fresh?zoneOf(S.point):null;
+  if(S.calibrating||S.testing)z=null; /* instructed gaze is not browsing data */
+
+  if(z!==S.candidate){S.candidate=z;S.candidateSince=now}
+  if(z && z!==S.committed && now-S.candidateSince>=240){
+    S.committed=z;
+    if(S.sequence[S.sequence.length-1]!==z){
+      S.sequence.push(z); if(S.sequence.length>1)S.transitions++;
+      renderSequence();
+    }
+    renderNow();
+  }
+  if(!z && S.committed && now-S.candidateSince>=600){
+    S.committed=null; renderNow();
+  }
+  if(S.committed && fresh && !S.calibrating && !S.testing){
+    S.dwell[S.committed]+=dt; renderDwell();
+  }
+  document.querySelectorAll(".product").forEach(function(el){
+    el.classList.toggle("looking", el.getAttribute("data-zone")===S.committed);
+  });
+  if(S.calibrating) calTick(now);
+  if(S.testing) testTick(now);
+},50);
+
+function renderNow(){
+  var z=S.committed;
+  $("nowZone").textContent=z||"—";
+  $("nowZone").style.color=z?ZCOLOR[z]:"";
+  $("nowName").textContent=z?NAMES[z]:"判定待ち";
+  $("nowSub").textContent=z?("ゾーン"+z+"を見ています"):
+    (S.source?"商品のどれかを見てください":"カメラ開始後に表示されます");
+}
+function renderDwell(){
+  var total=S.dwell.A+S.dwell.B+S.dwell.C;
+  document.querySelectorAll(".dwell-row").forEach(function(row){
+    var z=row.getAttribute("data-zone"), v=S.dwell[z];
+    var pct=total>0?Math.round(v/total*100):0;
+    row.querySelector(".bar i").style.width=pct+"%";
+    row.querySelector(".val").textContent=v.toFixed(1)+"秒 · "+pct+"%";
+  });
+}
+function renderSequence(){
+  var box=$("seqChips"); box.innerHTML="";
+  if(!S.sequence.length){box.innerHTML='<span class="chip">まだ記録がありません</span>';return}
+  var show=S.sequence.slice(-14);
+  show.forEach(function(z,i){
+    if(i>0){var a=document.createElement("span");a.className="arrow";a.textContent="→";box.appendChild(a)}
+    var c=document.createElement("span");c.className="chip";c.textContent=z;
+    c.style.borderColor=ZCOLOR[z];c.style.color=ZCOLOR[z];box.appendChild(c);
+  });
+  var t=document.createElement("span");t.className="chip";
+  t.textContent="移動 "+S.transitions+"回";box.appendChild(t);
+}
+$("btnReset").addEventListener("click",function(){
+  S.dwell={A:0,B:0,C:0};S.sequence=[];S.transitions=0;
+  renderDwell();renderSequence();
+});
+
+/* ---------- demo / mouse ---------- */
+function stopDemo(){
+  if(S.demoAnim)cancelAnimationFrame(S.demoAnim);
+  S.demoAnim=null;$("btnDemo").textContent="自動デモ";
+  if(S.source==="demo"){S.source=null;clearPoint();setStatus("カメラ停止中");renderNow()}
+}
+$("btnDemo").addEventListener("click",function(){
+  if(S.demoAnim){stopDemo();return}
+  stopMouse(); if(S.stream)stopCamera();
+  S.source="demo";setStatus("自動デモ中（視線の動きの見本）","demo");
+  $("btnDemo").textContent="デモを止める";
+  var stops=[[.17,.5],[.5,.5],[.17,.5],[.83,.5],[.5,.5],[.83,.5],[.5,.42]];
+  var seg=0,t0=performance.now(),HOLD=1300,MOVE=650;
+  function frame(now){
+    if(!S.demoAnim)return;
+    var el=now-t0, cyc=HOLD+MOVE, idx=Math.floor(el/cyc)%stops.length, ph=el%cyc;
+    var cur=stops[idx], nxt=stops[(idx+1)%stops.length], x,y;
+    if(ph<HOLD){x=cur[0]+Math.sin(now/280)*0.006;y=cur[1]+Math.cos(now/340)*0.008}
+    else{var k=(ph-HOLD)/MOVE;k=k*k*(3-2*k);x=cur[0]+(nxt[0]-cur[0])*k;y=cur[1]+(nxt[1]-cur[1])*k}
+    feedPoint(x,y,false);
+    S.demoAnim=requestAnimationFrame(frame);
+  }
+  S.demoAnim=requestAnimationFrame(frame);
+});
+function stopMouse(){
+  if(S.source==="mouse"){S.source=null;clearPoint();setStatus("カメラ停止中");renderNow()}
+  $("btnMouse").setAttribute("aria-pressed","false");$("btnMouse").textContent="マウスで試す";
+}
+$("btnMouse").addEventListener("click",function(){
+  if(S.source==="mouse"){stopMouse();return}
+  stopDemo(); if(S.stream)stopCamera();
+  S.source="mouse";setStatus("マウス操作中（視線の代わり）","demo");
+  $("btnMouse").setAttribute("aria-pressed","true");$("btnMouse").textContent="マウスを止める";
+  msg("camMsg","棚の上でマウス（指）を動かすと、視線の代わりとして判定します。");
+});
+stage.addEventListener("pointermove",function(e){
+  if(S.source!=="mouse")return;
+  var r=stage.getBoundingClientRect();
+  feedPoint((e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height,false);
+});
+
+/* ---------- camera + face landmarks ---------- */
+function loadScript(src){
+  return new Promise(function(res,rej){
+    var s=document.createElement("script");s.src=src;
+    s.onload=res;s.onerror=function(){rej(new Error("load fail"))};
+    document.head.appendChild(s);
+  });
+}
+var MP_VER="0.4.1633559619";
+function ensureFaceMesh(){
+  if(S.faceMesh)return Promise.resolve(S.faceMesh);
+  if(S.meshLoading)return S.meshLoading;
+  S.meshLoading=loadScript("https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@"+MP_VER+"/face_mesh.js")
+  .then(function(){
+    if(typeof FaceMesh==="undefined")throw new Error("no FaceMesh");
+    var fm=new FaceMesh({locateFile:function(f){
+      return "https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@"+MP_VER+"/"+f;
+    }});
+    fm.setOptions({maxNumFaces:1,refineLandmarks:true,
+      minDetectionConfidence:0.5,minTrackingConfidence:0.5});
+    fm.onResults(onResults);
+    S.faceMesh=fm;return fm;
+  });
+  return S.meshLoading;
+}
+
+$("btnCamera").addEventListener("click",function(){
+  if(S.stream){stopCamera();return}
+  startCamera();
+});
+function startCamera(){
+  stopDemo();stopMouse();
+  var btn=$("btnCamera");btn.disabled=true;btn.textContent="起動中…";
+  msg("camMsg","顔検出モデルを読み込んでいます（初回のみ数秒かかります）。");
+  ensureFaceMesh().then(function(){
+    return navigator.mediaDevices.getUserMedia({
+      video:{width:{ideal:1280},height:{ideal:720},facingMode:"user"},audio:false});
+  }).then(function(stream){
+    S.stream=stream;video.srcObject=stream;
+    return video.play();
+  }).then(function(){
+    S.source="camera";
+    btn.disabled=false;btn.textContent="カメラを止める";
+    $("camEmpty").hidden=true;$("camGuide").hidden=false;
+    $("btnCalibrate").disabled=false;$("btnTest").disabled=false;
+    setStatus("カメラ判定中","live");setStep(S.calibrated?3:2);
+    msg("camMsg","顔が枠に入る位置で、商品A・B・Cを見比べてみてください。","good");
+    if(S.mode==="cal"&&!S.calibrated)
+      msg("modeMsg","「5点校正する」を押して、黄色い点を順に見てください。校正なしでも判定は動きます。");
+    meshLoop();
+  }).catch(function(err){
+    btn.disabled=false;btn.textContent="カメラを開始";
+    var t="カメラを開始できませんでした。";
+    if(err&&(err.name==="NotAllowedError"||err.name==="SecurityError"))
+      t="カメラの許可が得られませんでした。ブラウザのアドレスバー付近のカメラ設定で許可して、もう一度押してください。";
+    else if(err&&err.name==="NotFoundError")
+      t="カメラが見つかりませんでした。カメラ付きの端末で開いてください。";
+    else if(err&&err.message==="load fail")
+      t="顔検出モデルを読み込めませんでした。通信環境を確認して、もう一度押してください。";
+    msg("camMsg",t+" カメラなしでも「自動デモ」「マウスで試す」で動きは確認できます。","err");
+  });
+}
+function stopCamera(){
+  if(S.calibrating)cancelCalibration("校正を中止しました。");
+  if(S.testing)cancelTest();
+  if(S.stream){S.stream.getTracks().forEach(function(t){t.stop()});S.stream=null}
+  video.srcObject=null;S.faceOk=false;S.feature=null;
+  if(S.source==="camera"){S.source=null;clearPoint()}
+  $("btnCamera").textContent="カメラを開始";
+  $("camEmpty").hidden=false;$("camGuide").hidden=true;
+  $("btnCalibrate").disabled=true;$("btnTest").disabled=true;
+  octx.clearRect(0,0,overlay.width,overlay.height);
+  setChip("chipFace","顔","—","");setChip("chipDist","距離","—","");setChip("chipFront","向き","—","");
+  setStatus("カメラ停止中");setStep(1);renderNow();
+}
+function meshLoop(){
+  if(!S.stream)return;
+  if(S.faceMesh&&!S.meshBusy&&video.readyState>=2){
+    S.meshBusy=true;
+    S.faceMesh.send({image:video}).then(function(){S.meshBusy=false})
+      .catch(function(){S.meshBusy=false});
+  }
+  requestAnimationFrame(meshLoop);
+}
+function setChip(id,label,val,kind){
+  var el=$(id);el.className="chip"+(kind?" "+kind:"");
+  el.innerHTML=label+" <b></b>";el.querySelector("b").textContent=val;
+}
+
+/* feature extraction from 478 landmarks */
+function extractFeature(lm){
+  function eye(c1,c2,iris,top,bot){
+    var a=lm[c1],b=lm[c2],ir=lm[iris];
+    var minX=Math.min(a.x,b.x),maxX=Math.max(a.x,b.x),w=Math.max(1e-5,maxX-minX);
+    var open=Math.abs(lm[top].y-lm[bot].y)/w;
+    return {fx:(ir.x-minX)/w, fy:(ir.y-(a.y+b.y)/2)/w, cx:(a.x+b.x)/2, cy:(a.y+b.y)/2, open:open};
+  }
+  var e1=eye(33,133,468,159,145), e2=eye(362,263,473,386,374);
+  var eyeMidX=(e1.cx+e2.cx)/2, eyeMidY=(e1.cy+e2.cy)/2;
+  var iod=Math.max(1e-5,Math.hypot(e1.cx-e2.cx,e1.cy-e2.cy));
+  var nose=lm[1];
+  var faceW=Math.hypot(lm[234].x-lm[454].x,lm[234].y-lm[454].y);
+  return {
+    fx:(e1.fx+e2.fx)/2, fy:(e1.fy+e2.fy)/2,
+    headX:(nose.x-eyeMidX)/iod, headY:(nose.y-eyeMidY)/iod,
+    faceW:faceW, blink:(e1.open<0.07&&e2.open<0.07),
+    iris:[lm[468],lm[473]]
+  };
+}
+function predict(f){
+  if(S.mode==="cal"&&S.model){
+    var m=S.model;
+    return {
+      x:m.wx[0]+m.wx[1]*(f.fx-0.5)+m.wx[2]*f.headX,
+      y:m.wy[0]+m.wy[1]*f.fy+m.wy[2]*(f.headY-0.6)
+    };
+  }
+  /* calibration-free heuristic: iris offset + head turn, mirrored camera */
+  return {
+    x:0.5-(f.fx-0.5)*2.4-f.headX*0.9,
+    y:0.5+f.fy*2.2+(f.headY-0.6)*0.8
+  };
+}
+function onResults(res){
+  var w=video.videoWidth,h=video.videoHeight;
+  if(w&&overlay.width!==w){overlay.width=w;overlay.height=h}
+  octx.clearRect(0,0,overlay.width,overlay.height);
+  var lm=res.multiFaceLandmarks&&res.multiFaceLandmarks[0];
+  if(!lm||lm.length<478){
+    S.faceOk=false;
+    setChip("chipFace","顔","見つかりません","bad");
+    setChip("chipDist","距離","—","");setChip("chipFront","向き","—","");
+    return;
+  }
+  var f=extractFeature(lm);
+  S.feature=f;S.featureAt=performance.now();S.faceOk=true;S.faceW=f.faceW;S.headX=f.headX;
+  /* iris dots on preview */
+  octx.fillStyle="#f2c230";octx.strokeStyle="rgba(0,0,0,.55)";octx.lineWidth=2;
+  f.iris.forEach(function(p){
+    octx.beginPath();octx.arc(p.x*overlay.width,p.y*overlay.height,7,0,Math.PI*2);
+    octx.fill();octx.stroke();
+  });
+  setChip("chipFace","顔",f.blink?"まばたき中":"検出中","ok");
+  if(f.faceW<0.17)setChip("chipDist","距離","遠い・近づいて","warn");
+  else if(f.faceW>0.44)setChip("chipDist","距離","近い・離れて","warn");
+  else setChip("chipDist","距離","ちょうどいい","ok");
+  var ah=Math.abs(f.headX);
+  if(ah<0.16)setChip("chipFront","向き","正面","ok");
+  else if(ah<0.34)setChip("chipFront","向き","やや斜め","warn");
+  else setChip("chipFront","向き","横向き","bad");
+  if(!f.blink&&S.source==="camera"){
+    var p=predict(f);feedPoint(p.x,p.y,true);
+  }
+}
+
+/* ---------- mode switch ---------- */
+function setMode(m){
+  S.mode=m;
+  $("modeCal").setAttribute("aria-pressed",m==="cal"?"true":"false");
+  $("modeRaw").setAttribute("aria-pressed",m==="raw"?"true":"false");
+  S.point=null;S.committed=null;renderNow();
+  if(m==="cal"&&!S.calibrated)
+    msg("modeMsg","校正がまだです。いまは推定で動いています。「5点校正する」で精度が上がります。");
+  else if(m==="cal")
+    msg("modeMsg","校正済みのモデルで判定しています。精度テストで正解率を測れます。","good");
+  else
+    msg("modeMsg","校正なしの推定です。虹彩のずれと顔の向きだけから割り出しています。精度テストで校正ありと比べられます。");
+}
+$("modeCal").addEventListener("click",function(){setMode("cal")});
+$("modeRaw").addEventListener("click",function(){setMode("raw")});
+
+/* ---------- 5-point calibration ---------- */
+var CAL_POINTS=[
+  {x:0.5,y:0.5,label:"中央（B）"},
+  {x:1/6,y:0.5,label:"左（A）"},
+  {x:5/6,y:0.5,label:"右（C）"},
+  {x:0.5,y:0.13,label:"上"},
+  {x:0.5,y:0.87,label:"下"}
+];
+$("btnCalibrate").addEventListener("click",function(){
+  if(S.calibrating){cancelCalibration("校正を中止しました。");return}
+  if(!S.stream)return;
+  if(S.testing)cancelTest();
+  S.calibrating={idx:0,phase:"settle",phaseAt:performance.now(),samples:[],points:[]};
+  $("calOverlay").hidden=false;
+  $("btnCalibrate").textContent="校正を中止";
+  showCalPoint();
+});
+function showCalPoint(){
+  var c=S.calibrating,p=CAL_POINTS[c.idx];
+  var dot=$("calDot");
+  dot.style.left=(p.x*100)+"%";dot.style.top=(p.y*100)+"%";
+  dot.classList.remove("collecting");
+  $("calMsg").textContent="校正 "+(c.idx+1)+" / 5 — "+p.label+"の黄色い点を見てください";
+  c.phase="settle";c.phaseAt=performance.now();c.samples=[];c.lastSampleAt=0;
+}
+function calTick(now){
+  var c=S.calibrating;if(!c)return;
+  var fresh=S.feature&&now-S.featureAt<350&&!S.feature.blink;
+  if(c.phase==="settle"){
+    if(now-c.phaseAt>=750){
+      if(!fresh){c.phaseAt=now-400;
+        $("calMsg").textContent="顔が見えません。カメラに顔を向けてください";return}
+      c.phase="collect";c.phaseAt=now;
+      $("calDot").classList.add("collecting");
+      $("calMsg").textContent="校正 "+(c.idx+1)+" / 5 — そのまま見続けてください";
+    }
+    return;
+  }
+  if(fresh&&now-c.lastSampleAt>=45){
+    c.lastSampleAt=now;
+    c.samples.push({fx:S.feature.fx,fy:S.feature.fy,headX:S.feature.headX,headY:S.feature.headY});
+  }
+  if(now-c.phaseAt>=1400){
+    if(c.samples.length<8){
+      c.phase="settle";c.phaseAt=now;
+      $("calMsg").textContent="うまく取れませんでした。もう一度、点を見てください";
+      $("calDot").classList.remove("collecting");return;
+    }
+    c.points.push(medianFeature(c.samples));
+    c.idx++;
+    if(c.idx>=CAL_POINTS.length)finishCalibration();
+    else showCalPoint();
+  }
+}
+function medianFeature(samples){
+  function med(key){
+    var v=samples.map(function(s){return s[key]}).sort(function(a,b){return a-b});
+    return v[Math.floor(v.length/2)];
+  }
+  return {fx:med("fx"),fy:med("fy"),headX:med("headX"),headY:med("headY")};
+}
+function ridge(X,y,lambda){
+  var n=X[0].length,A=[],b=[],i,j,k;
+  for(i=0;i<n;i++){A.push(new Array(n).fill(0));b.push(0)}
+  X.forEach(function(row,r){
+    for(i=0;i<n;i++){b[i]+=row[i]*y[r];for(j=0;j<n;j++)A[i][j]+=row[i]*row[j]}
+  });
+  for(i=1;i<n;i++)A[i][i]+=lambda;
+  for(i=0;i<n;i++){
+    var piv=i;
+    for(k=i+1;k<n;k++)if(Math.abs(A[k][i])>Math.abs(A[piv][i]))piv=k;
+    var tmp=A[i];A[i]=A[piv];A[piv]=tmp;var tb=b[i];b[i]=b[piv];b[piv]=tb;
+    for(k=i+1;k<n;k++){
+      var f=A[k][i]/A[i][i];
+      for(j=i;j<n;j++)A[k][j]-=f*A[i][j];
+      b[k]-=f*b[i];
+    }
+  }
+  var w=new Array(n).fill(0);
+  for(i=n-1;i>=0;i--){
+    var s=b[i];for(j=i+1;j<n;j++)s-=A[i][j]*w[j];
+    w[i]=s/A[i][i];
+  }
+  return w;
+}
+function finishCalibration(){
+  var pts=S.calibrating.points;
+  var Xx=pts.map(function(f){return [1,f.fx-0.5,f.headX]});
+  var Xy=pts.map(function(f){return [1,f.fy,f.headY-0.6]});
+  var wx=ridge(Xx,CAL_POINTS.map(function(p){return p.x}),0.002);
+  var wy=ridge(Xy,CAL_POINTS.map(function(p){return p.y}),0.002);
+  S.model={wx:wx,wy:wy};S.calibrated=true;
+  var err=0;
+  pts.forEach(function(f,i){
+    var px=wx[0]+wx[1]*(f.fx-0.5)+wx[2]*f.headX;
+    var py=wy[0]+wy[1]*f.fy+wy[2]*(f.headY-0.6);
+    err+=Math.hypot(px-CAL_POINTS[i].x,py-CAL_POINTS[i].y);
+  });
+  err=err/pts.length*100;
+  S.calibrating=null;
+  $("calOverlay").hidden=true;
+  $("btnCalibrate").textContent="5点校正する";
+  setStep(3);setMode("cal");
+  msg("modeMsg","校正が終わりました（校正点での平均誤差 約"+err.toFixed(1)+"%）。商品A・B・Cを見比べて、丸が追いつくか確認してください。","good");
+}
+function cancelCalibration(text){
+  S.calibrating=null;$("calOverlay").hidden=true;
+  $("btnCalibrate").textContent="5点校正する";
+  if(text)msg("modeMsg",text);
+}
+
+/* ---------- accuracy test ---------- */
+$("btnTest").addEventListener("click",function(){
+  if(S.testing){cancelTest();msg("modeMsg","精度テストを中止しました。");return}
+  if(!S.stream)return;
+  if(S.calibrating)cancelCalibration();
+  if(S.mode==="cal"&&!S.calibrated){
+    msg("modeMsg","校正ありのテストには先に5点校正が必要です。校正なしの推定で測る場合はモードを切り替えてください。","err");
+    return;
+  }
+  var order=["A","A","A","B","B","B","C","C","C"];
+  for(var i=order.length-1;i>0;i--){
+    var j=Math.floor(Math.random()*(i+1)),t=order[i];order[i]=order[j];order[j]=t;
+  }
+  S.testing={order:order,idx:0,phaseAt:performance.now(),samples:[],results:[],mode:S.mode,lastSampleAt:0};
+  $("btnTest").textContent="テストを中止";
+  $("scorePanel").hidden=true;
+  showTrial();
+});
+function showTrial(){
+  var t=S.testing,z=t.order[t.idx];
+  document.querySelectorAll(".product").forEach(function(el){
+    el.classList.toggle("target",el.getAttribute("data-zone")===z);
+  });
+  var b=$("testBanner");b.hidden=false;
+  b.textContent="精度テスト "+(t.idx+1)+" / 9 — "+z+"（"+NAMES[z]+"）を見てください";
+  t.phaseAt=performance.now();t.samples=[];t.lastSampleAt=0;
+}
+function testTick(now){
+  var t=S.testing;if(!t)return;
+  var el=now-t.phaseAt;
+  if(el>=900&&el<2400&&S.point&&now-S.pointAt<350&&now-t.lastSampleAt>=60){
+    t.lastSampleAt=now;
+    var z=zoneOf(S.point);if(z)t.samples.push(z);
+  }
+  if(el>=2400){
+    var counts={A:0,B:0,C:0};
+    t.samples.forEach(function(z){counts[z]++});
+    var judged=null,best=0;
+    ZONES.forEach(function(z){if(counts[z]>best){best=counts[z];judged=z}});
+    t.results.push({target:t.order[t.idx],judged:judged,n:t.samples.length});
+    t.idx++;
+    if(t.idx>=t.order.length)finishTest();
+    else showTrial();
+  }
+}
+function finishTest(){
+  var t=S.testing;S.testing=null;
+  document.querySelectorAll(".product").forEach(function(el){el.classList.remove("target")});
+  $("testBanner").hidden=true;$("btnTest").textContent="精度テスト（9回）";
+  var hits=t.results.filter(function(r){return r.judged===r.target}).length;
+  var pct=Math.round(hits/t.results.length*100);
+  S.scores[t.mode]={hits:hits,total:t.results.length,pct:pct};
+  $("scorePanel").hidden=false;
+  $("scoreNum").textContent=pct+"%";
+  $("scoreSub").textContent=(t.mode==="cal"?"校正あり":"校正なし（推定）")+" — 9回中"+hits+"回正解";
+  var box=$("trials");box.innerHTML="";
+  t.results.forEach(function(r){
+    var d=document.createElement("div");
+    d.className="trial "+(r.judged===r.target?"hit":"miss");
+    d.textContent=r.target;
+    var s=document.createElement("small");s.textContent=r.judged||"—";d.appendChild(s);
+    d.title="指示 "+r.target+" / 判定 "+(r.judged||"判定不可");
+    box.appendChild(d);
+  });
+  $("cmpCal").textContent=S.scores.cal?S.scores.cal.pct+"%（"+S.scores.cal.hits+"/"+S.scores.cal.total+"）":"未測定";
+  $("cmpRaw").textContent=S.scores.raw?S.scores.raw.pct+"%（"+S.scores.raw.hits+"/"+S.scores.raw.total+"）":"未測定";
+  var other=t.mode==="cal"?"raw":"cal";
+  msg("modeMsg",S.scores[other]
+    ?"両モード測定済みです。校正あり "+S.scores.cal.pct+"% / 校正なし "+S.scores.raw.pct+"%。"
+    :"次にモードを切り替えて、もう一度精度テストをすると比べられます。","good");
+  $("scorePanel").scrollIntoView({behavior:"smooth",block:"nearest"});
+}
+function cancelTest(){
+  S.testing=null;
+  document.querySelectorAll(".product").forEach(function(el){el.classList.remove("target")});
+  $("testBanner").hidden=true;$("btnTest").textContent="精度テスト（9回）";
+}
+
+renderNow();renderDwell();renderSequence();
+})();
+</script>
+</body>
+</html>
